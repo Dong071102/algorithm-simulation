@@ -8,17 +8,22 @@
 services:
   algorithm-simulation:
     image: ghcr.io/dong071102/algorithm-simulation:latest
-    # build: .
     container_name: algorithm-simulation
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "8080:8080"
     environment:
       - HOST=0.0.0.0
       - PORT=8080
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health > /dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 5s
+      start_period: 10s
+    networks:
+      - homelab_network
+
+networks:
+  homelab_network:
+    external: true

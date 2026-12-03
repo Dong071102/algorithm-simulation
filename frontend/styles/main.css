@@ -319,6 +319,19 @@ p {
   font-weight: 600;
 }
 
+.btn-panel-toggle {
+  padding: 6px 8px;
+  min-width: 32px;
+  min-height: 32px;
+  flex-shrink: 0;
+}
+
+.btn-ghost:focus-visible,
+.btn-pop:focus-visible {
+  outline: 2px solid var(--green-3);
+  outline-offset: 2px;
+}
+
 .kbd {
   font-size: 10px;
   padding: 1px 5px;
@@ -338,6 +351,25 @@ p {
   grid-template-columns: var(--sidebar-w) 6px minmax(0, 1fr) 6px var(--guide-w);
   min-height: 0;
   overflow: hidden;
+}
+
+.shell.is-sidebar-hidden {
+  grid-template-columns: minmax(0, 1fr) 6px var(--guide-w);
+}
+
+.shell.is-guide-hidden {
+  grid-template-columns: var(--sidebar-w) 6px minmax(0, 1fr);
+}
+
+.shell.is-sidebar-hidden.is-guide-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.shell.is-sidebar-hidden .sidebar,
+.shell.is-sidebar-hidden #split-left,
+.shell.is-guide-hidden .guide,
+.shell.is-guide-hidden #split-right {
+  display: none;
 }
 
 .splitter {
@@ -781,6 +813,83 @@ body.is-resizing {
 
 .stage__canvas.is-dragging {
   cursor: grabbing;
+}
+
+.stage__canvas.is-drawing {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.stage__canvas.is-erasing {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Ccircle cx='11' cy='11' r='8' fill='rgba(229,83,75,0.18)' stroke='%23e5534b' stroke-width='1.5'/%3E%3C/svg%3E") 11 11, cell;
+}
+
+.stage__canvas.is-drawing .layer-nodes,
+.stage__canvas.is-drawing .layer-links,
+.stage__canvas.is-drawing .layer-back-links {
+  pointer-events: none;
+}
+
+.layer-draw {
+  pointer-events: none;
+}
+
+.draw-bar {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: var(--sheet);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--card-shadow);
+  animation: chip-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.draw-bar[hidden] {
+  display: none;
+}
+
+.draw-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.draw-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--swatch);
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  transition: transform 0.14s, border-color 0.14s;
+}
+
+.draw-swatch:hover {
+  transform: scale(1.14);
+}
+
+.draw-swatch.is-active {
+  border-color: var(--ink);
+  transform: scale(1.14);
+}
+
+.draw-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line-strong);
+  margin: 0 2px;
+}
+
+.draw-bar .tool:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .stage-svg {
@@ -1961,7 +2070,10 @@ body.is-resizing {
     overflow: visible;
   }
 
-  .shell {
+  .shell,
+  .shell.is-sidebar-hidden,
+  .shell.is-guide-hidden,
+  .shell.is-sidebar-hidden.is-guide-hidden {
     grid-template-columns: 1fr;
   }
 

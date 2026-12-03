@@ -19,13 +19,20 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export class StageEngine {
-  constructor(hostEl, { onEdgeClick = null, onNodeClick = null, onCanvasClick = null } = {}) {
+  constructor(hostEl, { onEdgeClick = null, onNodeClick = null, onCanvasClick = null, onDrawChange = null } = {}) {
     this.host = hostEl;
     this.onEdgeClick = onEdgeClick;
     this.onNodeClick = onNodeClick;
     this.onCanvasClick = onCanvasClick;
+    this.onDrawChange = onDrawChange;
     this.showResidual = true;
     this.paused = false;
+    this.drawMode = false;
+    this.drawColor = '#e5534b';
+    this.drawHighlight = false;
+    this.drawEraser = false;
+    this.strokes = [];
+    this.drawHistory = [];
 
     this.svg = el('svg', { class: 'stage-svg' }, hostEl);
     this.defs = el('defs', {}, this.svg);
@@ -36,6 +43,7 @@ export class StageEngine {
     this.gLinks = el('g', { class: 'layer-links' }, this.svg);
     this.gPackets = el('g', { class: 'layer-packets' }, this.svg);
     this.gNodes = el('g', { class: 'layer-nodes' }, this.svg);
+    this.gDraw = el('g', { class: 'layer-draw' }, this.svg);
 
     this.scene = null;
     this.view = { x: 0, y: 0, w: 720, h: 420 };
@@ -85,6 +93,44 @@ export class StageEngine {
 
   setPaused(flag) {
     this.paused = flag;
+  }
+
+  setDrawMode(flag) {
+    this.drawMode = Boolean(flag);
+    this.host.classList.toggle('is-drawing', this.drawMode);
+    this.host.classList.toggle('is-erasing', this.drawMode && this.drawEraser);
+  }
+
+  setDrawStyle({ color, highlight, eraser } = {}) {
+    if (color) this.drawColor = color;
+    if (typeof highlight === 'boolean') this.drawHighlight = highlight;
+    if (typeof eraser === 'boolean') {
+      this.drawEraser = eraser;
+      this.host.classList.toggle('is-erasing', this.drawMode && this.drawEraser);
+    }
+  }
+
+  undoDrawing() {
+    const action = this.drawHistory.pop();
+    if (!action) return;
+    if (action.type === 'add') {
+      const idx = this.strokes.indexOf(action.stroke);
+      if (idx >= 0) this.strokes.splice(idx, 1);
+      action.stroke.el.remove();
+    } else if (action.type === 'erase') {
+      for (const s of action.strokes) {
+        this.strokes.push(s);
+        this.gDraw.appendChild(s.el);
+      }
+    }
+    if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
+  }
+
+  clearDrawing() {
+    this.strokes = [];
+    this.drawHistory = [];
+    this.gDraw.innerHTML = '';
+    if (this.onDrawChange) this.onDrawChange(0, 0);
   }
 
   fit() {
@@ -493,14 +539,16 @@ export class StageEngine {
     };
   }
 
-  _clientToSvg(clientX, clientY) {
+  _clientToSvg(clientX, clientY, round = true) {
     const pt = this.svg.createSVGPoint();
     pt.x = clientX;
     pt.y = clientY;
     const ctm = this.svg.getScreenCTM();
     if (!ctm) return { x: 350, y: 200 };
     const out = pt.matrixTransform(ctm.inverse());
-    return { x: Math.round(out.x), y: Math.round(out.y) };
+    return round
+      ? { x: Math.round(out.x), y: Math.round(out.y) }
+      : { x: Number(out.x.toFixed(1)), y: Number(out.y.toFixed(1)) };
   }
 
   _bindGestures() {
@@ -509,8 +557,90 @@ export class StageEngine {
     let sx = 0;
     let sy = 0;
     let startView = null;
+    let drawing = null; // { stroke }
+    let erasing = null; // Stroke[] erased in current pointer gesture
+
+    const distToSegSq = (px, py, ax, ay, bx, by) => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq ? clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1) : 0;
+      const cx = ax + t * dx;
+      const cy = ay + t * dy;
+      return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+    };
+
+    const eraseAt = (pt) => {
+      for (let i = this.strokes.length - 1; i >= 0; i--) {
+        const s = this.strokes[i];
+        const rSq = s.hitR * s.hitR;
+        let hit = false;
+        const pts = s.pts;
+        if (pts.length === 1) {
+          hit = (pt.x - pts[0].x) ** 2 + (pt.y - pts[0].y) ** 2 <= rSq;
+        } else {
+          for (let j = 0; j < pts.length - 1; j++) {
+            if (distToSegSq(pt.x, pt.y, pts[j].x, pts[j].y, pts[j + 1].x, pts[j + 1].y) <= rSq) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (hit) {
+          this.strokes.splice(i, 1);
+          s.el.remove();
+          erasing.push(s);
+          if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length + 1);
+        }
+      }
+    };
+
+    const buildSmoothPath = (pts) => {
+      if (pts.length === 1) {
+        const p = pts[0];
+        return `M ${p.x} ${p.y} L ${(p.x + 0.1).toFixed(1)} ${p.y}`;
+      }
+      let d = `M ${pts[0].x} ${pts[0].y}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = ((pts[i].x + pts[i + 1].x) / 2).toFixed(1);
+        const my = ((pts[i].y + pts[i + 1].y) / 2).toFixed(1);
+        d += ` Q ${pts[i].x} ${pts[i].y} ${mx} ${my}`;
+      }
+      const last = pts[pts.length - 1];
+      return `${d} L ${last.x} ${last.y}`;
+    };
 
     this.host.addEventListener('pointerdown', (e) => {
+      if (this.drawMode && e.button === 0) {
+        e.preventDefault();
+        const pt = this._clientToSvg(e.clientX, e.clientY, false);
+        if (this.drawEraser) {
+          erasing = [];
+          eraseAt(pt);
+          this.host.setPointerCapture(e.pointerId);
+          return;
+        }
+        const strokeWidth = this.drawHighlight ? 14 : 3.5;
+        const pathEl = el(
+          'path',
+          {
+            d: buildSmoothPath([pt]),
+            fill: 'none',
+            stroke: this.drawColor,
+            'stroke-width': strokeWidth,
+            'stroke-opacity': this.drawHighlight ? 0.36 : 0.92,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          },
+          this.gDraw
+        );
+        const stroke = { el: pathEl, pts: [pt], hitR: strokeWidth / 2 + 11 };
+        drawing = stroke;
+        this.strokes.push(stroke);
+        this.drawHistory.push({ type: 'add', stroke });
+        this.host.setPointerCapture(e.pointerId);
+        return;
+      }
       if (e.target.closest('.link-group.is-clickable') || e.target.closest('.node-group')) return;
       dragging = true;
       moved = false;
@@ -522,6 +652,18 @@ export class StageEngine {
     });
 
     this.host.addEventListener('pointermove', (e) => {
+      if (erasing) {
+        eraseAt(this._clientToSvg(e.clientX, e.clientY, false));
+        return;
+      }
+      if (drawing) {
+        const pt = this._clientToSvg(e.clientX, e.clientY, false);
+        const prev = drawing.pts[drawing.pts.length - 1];
+        if (Math.hypot(pt.x - prev.x, pt.y - prev.y) < 2) return;
+        drawing.pts.push(pt);
+        drawing.el.setAttribute('d', buildSmoothPath(drawing.pts));
+        return;
+      }
       if (!dragging || !startView) return;
       if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) moved = true;
       if (!moved) return;
@@ -540,6 +682,17 @@ export class StageEngine {
     });
 
     const endDrag = (e) => {
+      if (erasing) {
+        if (erasing.length) this.drawHistory.push({ type: 'erase', strokes: erasing });
+        erasing = null;
+        if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
+        return;
+      }
+      if (drawing) {
+        drawing = null;
+        if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
+        return;
+      }
       if (dragging && !moved && this.onCanvasClick && e.type === 'pointerup') {
         const pt = this._clientToSvg(e.clientX, e.clientY);
         this.onCanvasClick(pt.x, pt.y, e);

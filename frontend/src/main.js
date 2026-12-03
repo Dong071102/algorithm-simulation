@@ -13,6 +13,8 @@ import { createTreeSimState, mutateTreeSim, buildInteractiveTreeStep } from './a
 
 const STORAGE_DONE = 'algosim:done';
 const STORAGE_THEME = 'algosim:theme';
+const STORAGE_HIDE_SIDEBAR = 'algosim:hide-sidebar';
+const STORAGE_HIDE_GUIDE = 'algosim:hide-guide';
 
 const BENCH_ALGOS = [
   { id: 'ford-fulkerson', label: 'Ford–Fulkerson', color: 'var(--rust)' },
@@ -65,9 +67,31 @@ const state = {
   treeSims: {},
   searchOpen: false,
   searchIndex: 0,
+  hideSidebar: loadFlag(STORAGE_HIDE_SIDEBAR),
+  hideGuide: loadFlag(STORAGE_HIDE_GUIDE),
+  drawMode: false,
+  drawColor: '#e5534b',
+  drawHighlight: false,
+  drawEraser: false,
+  drawCount: 0,
+  drawHistoryCount: 0,
 };
 
 let stage = null;
+
+function loadFlag(key) {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveFlag(key, val) {
+  try {
+    localStorage.setItem(key, val ? '1' : '0');
+  } catch {}
+}
 
 function loadDone() {
   try {
@@ -97,6 +121,12 @@ function mountShell() {
   app.innerHTML = `
     <header class="topbar">
       <div class="topbar__left">
+        <button class="btn-ghost btn-panel-toggle" id="btn-toggle-sidebar" title="Ẩn/hiện danh sách bài toán ( [ )" aria-label="Ẩn/hiện danh sách bài toán">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2"/>
+            <line x1="6" y1="2.5" x2="6" y2="13.5"/>
+          </svg>
+        </button>
         <div class="brand">
           <span class="brand__logo">Δ</span>
           <span>Algorithm Simulation</span>
@@ -113,6 +143,12 @@ function mountShell() {
         </button>
         <button class="btn-pop" id="btn-theme" title="Chuyển chế độ Sáng / Tối">
           <span id="theme-label">Tối</span>
+        </button>
+        <button class="btn-ghost btn-panel-toggle" id="btn-toggle-guide" title="Ẩn/hiện bảng giải thích ( ] )" aria-label="Ẩn/hiện bảng giải thích">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2"/>
+            <line x1="10" y1="2.5" x2="10" y2="13.5"/>
+          </svg>
         </button>
       </div>
     </header>
@@ -147,10 +183,24 @@ function mountShell() {
             <button class="tool" id="tool-add-node" title="Bật chế độ click vùng trống để thêm nút mới">+ Nút</button>
             <button class="tool" id="tool-add-edge" title="Bật chế độ click nút nguồn → nút đích để nối cạnh">+ Cạnh</button>
             <button class="tool" id="tool-delete" title="Bật chế độ click nút (trừ S, T) hoặc cạnh để xóa">✕ Xóa</button>
+            <button class="tool" id="tool-draw" title="Bật/tắt bút vẽ chú thích lên sân khấu (D)">✎ Bút</button>
             <button class="tool is-active" id="tool-residual" title="Bật/tắt cạnh ngược thặng dư (R)">Residual</button>
             <button class="tool" id="tool-pause" title="Tạm dừng/Chạy dòng packet">Pause</button>
             <button class="tool" id="tool-fit" title="Canh giữa khung hình (F)">Fit</button>
             <button class="tool" id="tool-reset-graph" hidden title="Khôi phục đồ thị ban đầu">Reset</button>
+          </div>
+          <div class="draw-bar" id="draw-bar" hidden>
+            <div class="draw-swatches" role="group" aria-label="Chọn màu bút">
+              <button class="draw-swatch is-active" data-draw-color="#e5534b" style="--swatch:#e5534b" title="Màu đỏ"></button>
+              <button class="draw-swatch" data-draw-color="#2f86ce" style="--swatch:#2f86ce" title="Màu xanh dương"></button>
+              <button class="draw-swatch" data-draw-color="#4f9d53" style="--swatch:#4f9d53" title="Màu xanh lá"></button>
+              <button class="draw-swatch" data-draw-color="#d48a1f" style="--swatch:#d48a1f" title="Màu vàng hổ phách"></button>
+            </div>
+            <span class="draw-sep"></span>
+            <button class="tool" id="draw-highlight" title="Chế độ bút dạ quang (nét mờ to)">Highlight</button>
+            <button class="tool" id="draw-eraser" title="Tẩy từng nét: click hoặc rê qua nét cần xóa (E)">⌫ Tẩy</button>
+            <button class="tool" id="draw-undo" disabled title="Hoàn tác (Ctrl+Z)">↶</button>
+            <button class="tool" id="draw-clear" disabled title="Xóa tất cả nét vẽ">Xóa hết</button>
           </div>
           <div class="stage__canvas" id="stage-canvas"></div>
           <div class="stage__banner" id="stage-banner" hidden></div>
@@ -244,13 +294,46 @@ function mountShell() {
     onEdgeClick: handleEdgeClick,
     onNodeClick: handleNodeClick,
     onCanvasClick: handleCanvasClick,
+    onDrawChange: (count, historyCount = count) => {
+      state.drawCount = count;
+      state.drawHistoryCount = historyCount;
+      document.getElementById('draw-undo').disabled = historyCount === 0;
+      document.getElementById('draw-clear').disabled = count === 0;
+    },
   });
 
   bindEvents();
   bindSplitters();
+  syncPanelVisibility();
   syncThemeButton();
   readHash();
   renderAll({ animateCam: true });
+}
+
+function syncPanelVisibility() {
+  const shell = document.getElementById('shell');
+  const btnSidebar = document.getElementById('btn-toggle-sidebar');
+  const btnGuide = document.getElementById('btn-toggle-guide');
+  shell.classList.toggle('is-sidebar-hidden', state.hideSidebar);
+  shell.classList.toggle('is-guide-hidden', state.hideGuide);
+  btnSidebar.classList.toggle('is-active', !state.hideSidebar);
+  btnGuide.classList.toggle('is-active', !state.hideGuide);
+  btnSidebar.setAttribute('aria-pressed', String(!state.hideSidebar));
+  btnGuide.setAttribute('aria-pressed', String(!state.hideGuide));
+  btnSidebar.title = `${state.hideSidebar ? 'Hiện' : 'Ẩn'} danh sách bài toán ( [ )`;
+  btnGuide.title = `${state.hideGuide ? 'Hiện' : 'Ẩn'} bảng giải thích ( ] )`;
+}
+
+function toggleSidebar(force) {
+  state.hideSidebar = typeof force === 'boolean' ? force : !state.hideSidebar;
+  saveFlag(STORAGE_HIDE_SIDEBAR, state.hideSidebar);
+  syncPanelVisibility();
+}
+
+function toggleGuide(force) {
+  state.hideGuide = typeof force === 'boolean' ? force : !state.hideGuide;
+  saveFlag(STORAGE_HIDE_GUIDE, state.hideGuide);
+  syncPanelVisibility();
 }
 
 function bindSplitters() {
@@ -324,6 +407,11 @@ async function rebuildCurrentDynamicLesson(note = null) {
 }
 
 function getEditBannerText() {
+  if (state.drawMode) {
+    return state.drawEraser
+      ? '⌫ Chế độ Tẩy: Click hoặc rê chuột qua từng nét cần xóa (Ctrl+Z hoàn tác · E quay lại vẽ)'
+      : '✎ Chế độ Bút vẽ: Kéo chuột để vẽ chú thích lên đồ thị (E chuyển Tẩy · Ctrl+Z hoàn tác · ESC để tắt)';
+  }
   if (state.editMode === 'add-node') {
     return '➕ Thêm nút: Click vùng trống trên sân khấu để đặt nút mới (sau đó bấm "+ Cạnh" để nối điểm tới điểm)';
   }
@@ -338,8 +426,30 @@ function getEditBannerText() {
   return null;
 }
 
+function setDrawEraser(flag) {
+  state.drawEraser = typeof flag === 'boolean' ? flag : !state.drawEraser;
+  document.getElementById('draw-eraser').classList.toggle('is-active', state.drawEraser);
+  stage.setDrawStyle({ eraser: state.drawEraser });
+  renderStep({ animateCam: false });
+}
+
+function setDrawMode(flag) {
+  state.drawMode = typeof flag === 'boolean' ? flag : !state.drawMode;
+  if (state.drawMode && state.editMode) setEditMode(null);
+  if (!state.drawMode && state.drawEraser) {
+    state.drawEraser = false;
+    document.getElementById('draw-eraser').classList.remove('is-active');
+    stage.setDrawStyle({ eraser: false });
+  }
+  document.getElementById('tool-draw').classList.toggle('is-active', state.drawMode);
+  document.getElementById('draw-bar').hidden = !state.drawMode;
+  stage.setDrawMode(state.drawMode);
+  renderStep({ animateCam: false });
+}
+
 function setEditMode(mode) {
   state.editMode = state.editMode === mode ? null : mode;
+  if (state.editMode && state.drawMode) setDrawMode(false);
   state.edgeFromNode = null;
   document.getElementById('tool-add-node').classList.toggle('is-active', state.editMode === 'add-node');
   document.getElementById('tool-add-edge').classList.toggle('is-active', state.editMode === 'add-edge');
@@ -1090,6 +1200,7 @@ function renderAll({ animateCam = true } = {}) {
 function goLesson(lessonId, stepIdx = 0) {
   stopAutoPlay();
   if (state.editMode) setEditMode(null);
+  stage.clearDrawing();
   if (state.viewMode !== 'stage') setViewMode('stage');
   const pair = findLessonById(lessonId);
   if (!pair) return;
@@ -1246,6 +1357,8 @@ function readHash() {
 }
 
 function bindEvents() {
+  document.getElementById('btn-toggle-sidebar').addEventListener('click', () => toggleSidebar());
+  document.getElementById('btn-toggle-guide').addEventListener('click', () => toggleGuide());
   document.getElementById('btn-theme').addEventListener('click', toggleTheme);
   document.getElementById('btn-bench').addEventListener('click', () => {
     setViewMode(state.viewMode === 'bench' ? 'stage' : 'bench');
@@ -1361,6 +1474,27 @@ function bindEvents() {
   document.getElementById('tool-add-node').addEventListener('click', () => setEditMode('add-node'));
   document.getElementById('tool-add-edge').addEventListener('click', () => setEditMode('add-edge'));
   document.getElementById('tool-delete').addEventListener('click', () => setEditMode('delete'));
+  document.getElementById('tool-draw').addEventListener('click', () => setDrawMode());
+
+  document.getElementById('draw-bar').addEventListener('click', (e) => {
+    const swatch = e.target.closest('[data-draw-color]');
+    if (!swatch) return;
+    state.drawColor = swatch.dataset.drawColor;
+    document.querySelectorAll('.draw-swatch').forEach((s) => s.classList.toggle('is-active', s === swatch));
+    stage.setDrawStyle({ color: state.drawColor });
+    if (state.drawEraser) setDrawEraser(false);
+  });
+
+  document.getElementById('draw-highlight').addEventListener('click', (e) => {
+    state.drawHighlight = !state.drawHighlight;
+    e.currentTarget.classList.toggle('is-active', state.drawHighlight);
+    stage.setDrawStyle({ highlight: state.drawHighlight });
+    if (state.drawEraser) setDrawEraser(false);
+  });
+
+  document.getElementById('draw-eraser').addEventListener('click', () => setDrawEraser());
+  document.getElementById('draw-undo').addEventListener('click', () => stage.undoDrawing());
+  document.getElementById('draw-clear').addEventListener('click', () => stage.clearDrawing());
 
   document.getElementById('tool-residual').addEventListener('click', (e) => {
     state.showResidual = !state.showResidual;
@@ -1432,6 +1566,23 @@ function bindEvents() {
       stage.fit();
     } else if (e.key.toLowerCase() === 'r') {
       document.getElementById('tool-residual').click();
+    } else if (e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey) {
+      setDrawMode();
+    } else if (e.key.toLowerCase() === 'e' && state.drawMode && !e.ctrlKey && !e.metaKey) {
+      setDrawEraser();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && state.drawHistoryCount > 0) {
+      e.preventDefault();
+      stage.undoDrawing();
+    } else if (e.key === 'Escape' && state.drawMode) {
+      setDrawMode(false);
+    } else if (e.key === '[') {
+      toggleSidebar();
+    } else if (e.key === ']') {
+      toggleGuide();
+    } else if (e.key === '\\') {
+      const hideBoth = !state.hideSidebar || !state.hideGuide;
+      toggleSidebar(hideBoth);
+      toggleGuide(hideBoth);
     }
   });
 }
