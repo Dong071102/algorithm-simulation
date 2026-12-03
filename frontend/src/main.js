@@ -7,7 +7,7 @@ import { INITIAL_FF_EDGES, buildFordFulkersonLesson } from './lessons/ch1_fordFu
 import { INITIAL_EK_NODES, INITIAL_EK_EDGES, buildEdmondsKarpLesson } from './lessons/ch1_edmondsKarp.js';
 import { INITIAL_CS_NODES, INITIAL_CS_EDGES, buildCapacityScalingLesson } from './lessons/ch1_capacityScaling.js';
 import { NODES_CDN, INITIAL_CDN_EDGES, buildCdnLesson } from './lessons/ch4_caseCdn.js';
-import { StageEngine } from './engine/stage.js?v=20261203';
+import { StageEngine } from './engine/stage.js?v=1.1.0';
 import { runBackendBenchmark, solveCdnOnBackend } from './api/client.js';
 import { createTreeSimState, mutateTreeSim, buildInteractiveTreeStep } from './algorithms/treeSim.js';
 
@@ -1609,6 +1609,10 @@ function bindEvents() {
   document.getElementById('tool-zoom-in').addEventListener('click', () => stage.zoomBy(1 / 1.18));
   document.getElementById('tool-fit').addEventListener('click', () => stage.fit());
 
+  const isIOSOrIPadOS =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
   const setStageFullscreen = (flag, { fromBrowserEvent = false } = {}) => {
     const next = typeof flag === 'boolean' ? flag : !state.stageFullscreen;
     state.stageFullscreen = next;
@@ -1616,12 +1620,16 @@ function bindEvents() {
     const fsControls = document.getElementById('stage-fs-controls');
     const fsBtn = document.getElementById('tool-fullscreen');
     stagePanel.classList.toggle('is-fullscreen', next);
+    document.documentElement.classList.toggle('is-stage-fs', next);
+    document.body.classList.toggle('is-stage-fs', next);
     fsControls.hidden = !next;
     fsBtn.classList.toggle('is-active', next);
     fsBtn.textContent = next ? '✕' : '⛶';
     fsBtn.title = next ? 'Thoát toàn màn hình (ESC / Shift+F)' : 'Toàn màn hình (Shift+F)';
 
-    if (!fromBrowserEvent) {
+    // Skip native Fullscreen API on iPadOS/iOS because Safari's native fullscreen
+    // has an OS-level swipe-down gesture that accidentally exits fullscreen when panning/drawing.
+    if (!fromBrowserEvent && !isIOSOrIPadOS) {
       try {
         if (next && !document.fullscreenElement && stagePanel.requestFullscreen) {
           const p = stagePanel.requestFullscreen();

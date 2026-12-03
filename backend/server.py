@@ -55,6 +55,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self._send_json(
                 {
                     "status": "ok",
+                    "version": "1.1.0",
                     "runtime": f"Python {platform.python_version()}",
                     "engine": "backend/algorithms/maxflow.py",
                 }

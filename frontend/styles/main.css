@@ -832,13 +832,23 @@ body.is-resizing {
   touch-action: none;
 }
 
+html.is-stage-fs,
+body.is-stage-fs {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
 .stage.is-fullscreen {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100dvh;
   z-index: 1000;
   border-radius: 0;
   border: none;
   box-shadow: none;
+  overscroll-behavior: none;
 }
 
 .stage.is-fullscreen .stage__banner,
