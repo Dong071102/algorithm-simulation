@@ -7,7 +7,7 @@ import { INITIAL_FF_EDGES, buildFordFulkersonLesson } from './lessons/ch1_fordFu
 import { INITIAL_EK_NODES, INITIAL_EK_EDGES, buildEdmondsKarpLesson } from './lessons/ch1_edmondsKarp.js';
 import { INITIAL_CS_NODES, INITIAL_CS_EDGES, buildCapacityScalingLesson } from './lessons/ch1_capacityScaling.js';
 import { NODES_CDN, INITIAL_CDN_EDGES, buildCdnLesson } from './lessons/ch4_caseCdn.js';
-import { StageEngine } from './engine/stage.js';
+import { StageEngine } from './engine/stage.js?v=20261203';
 import { runBackendBenchmark, solveCdnOnBackend } from './api/client.js';
 import { createTreeSimState, mutateTreeSim, buildInteractiveTreeStep } from './algorithms/treeSim.js';
 
