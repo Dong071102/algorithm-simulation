@@ -138,6 +138,38 @@ export class StageEngine {
     if (this.scene) this._animateCamTo(this._computeBounds(this.scene), 380);
   }
 
+  zoomBy(factor, clientX = null, clientY = null) {
+    this.camAnim = null;
+    this.userMoved = true;
+    const base = this.view;
+    const minF = Math.min(1, Math.max(240 / base.w, 180 / base.h));
+    const maxF = Math.max(1, Math.min(1800 / base.w, 1300 / base.h));
+    const f = clamp(factor, minF, maxF);
+    const nw = base.w * f;
+    const nh = base.h * f;
+
+    if (clientX !== null && clientY !== null) {
+      const rect = this.host.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const focal = this._clientToSvg(clientX, clientY, false);
+        const newScale = Math.max(nw / rect.width, nh / rect.height);
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        this._setView({
+          x: focal.x - nw / 2 - (clientX - cx) * newScale,
+          y: focal.y - nh / 2 - (clientY - cy) * newScale,
+          w: nw,
+          h: nh,
+        });
+        return;
+      }
+    }
+
+    const dx = (base.w - nw) / 2;
+    const dy = (base.h - nh) / 2;
+    this._setView({ x: base.x + dx, y: base.y + dy, w: nw, h: nh });
+  }
+
   render(scene, { animateCam = true } = {}) {
     const prevNodes = this.scene ? new Map(this.scene.nodes.map((n) => [n.id, n])) : new Map();
     this.scene = scene;
@@ -230,6 +262,20 @@ export class StageEngine {
           : kind === 'off'
           ? 'arrow-off'
           : 'arrow-normal';
+
+      if (scene.interactiveEdges) {
+        el(
+          'path',
+          {
+            d,
+            class: 'link-hit',
+            fill: 'none',
+            stroke: 'transparent',
+            'stroke-width': '24',
+          },
+          g
+        );
+      }
 
       const basePath = el(
         'path',
@@ -559,6 +605,56 @@ export class StageEngine {
     let startView = null;
     let drawing = null; // { stroke }
     let erasing = null; // Stroke[] erased in current pointer gesture
+    const activePointers = new Map(); // pointerId -> { x, y }
+    let pinch = null; // { startDist, startView, startSvgMid }
+
+    const capturePointer = (id) => {
+      try {
+        this.host.setPointerCapture(id);
+      } catch {
+        // Ignore if pointer cannot be captured
+      }
+    };
+
+    const startPinch = () => {
+      if (drawing) {
+        if (drawing.pts.length <= 4) {
+          const idx = this.strokes.indexOf(drawing);
+          if (idx >= 0) this.strokes.splice(idx, 1);
+          drawing.el.remove();
+          const lastAct = this.drawHistory[this.drawHistory.length - 1];
+          if (lastAct && lastAct.type === 'add' && lastAct.stroke === drawing) {
+            this.drawHistory.pop();
+          }
+        }
+        drawing = null;
+        if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
+      }
+      if (erasing) {
+        if (erasing.length) this.drawHistory.push({ type: 'erase', strokes: erasing });
+        erasing = null;
+        if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
+      }
+      dragging = false;
+      moved = true;
+      this.host.classList.remove('is-dragging');
+
+      const entries = [...activePointers.entries()];
+      if (entries.length < 2) return;
+      const [[id1, p1], [id2, p2]] = entries;
+      capturePointer(id1);
+      capturePointer(id2);
+      const startDist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      this.camAnim = null;
+      this.userMoved = true;
+      pinch = {
+        startDist,
+        startView: { ...this.view },
+        startSvgMid: this._clientToSvg(midX, midY, false),
+      };
+    };
 
     const distToSegSq = (px, py, ax, ay, bx, by) => {
       const dx = bx - ax;
@@ -611,13 +707,23 @@ export class StageEngine {
     };
 
     this.host.addEventListener('pointerdown', (e) => {
-      if (this.drawMode && e.button === 0) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 2) {
+        e.preventDefault();
+        startPinch();
+        return;
+      }
+      if (activePointers.size > 2) return;
+
+      if (this.drawMode) {
         e.preventDefault();
         const pt = this._clientToSvg(e.clientX, e.clientY, false);
         if (this.drawEraser) {
           erasing = [];
           eraseAt(pt);
-          this.host.setPointerCapture(e.pointerId);
+          capturePointer(e.pointerId);
           return;
         }
         const strokeWidth = this.drawHighlight ? 14 : 3.5;
@@ -638,7 +744,7 @@ export class StageEngine {
         drawing = stroke;
         this.strokes.push(stroke);
         this.drawHistory.push({ type: 'add', stroke });
-        this.host.setPointerCapture(e.pointerId);
+        capturePointer(e.pointerId);
         return;
       }
       if (e.target.closest('.link-group.is-clickable') || e.target.closest('.node-group')) return;
@@ -648,10 +754,39 @@ export class StageEngine {
       sy = e.clientY;
       startView = { ...this.view };
       this.host.classList.add('is-dragging');
-      this.host.setPointerCapture(e.pointerId);
+      capturePointer(e.pointerId);
     });
 
     this.host.addEventListener('pointermove', (e) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (pinch && activePointers.size >= 2) {
+        e.preventDefault();
+        const [p1, p2] = [...activePointers.values()];
+        const curDist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const curMidX = (p1.x + p2.x) / 2;
+        const curMidY = (p1.y + p2.y) / 2;
+        const base = pinch.startView;
+        const minF = Math.min(1, Math.max(240 / base.w, 180 / base.h));
+        const maxF = Math.max(1, Math.min(1800 / base.w, 1300 / base.h));
+        const f = clamp(pinch.startDist / curDist, minF, maxF);
+        const nw = base.w * f;
+        const nh = base.h * f;
+        const rect = this.host.getBoundingClientRect();
+        const newScale = Math.max(nw / Math.max(1, rect.width), nh / Math.max(1, rect.height));
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        this.camAnim = null;
+        this.userMoved = true;
+        this._setView({
+          x: pinch.startSvgMid.x - nw / 2 - (curMidX - cx) * newScale,
+          y: pinch.startSvgMid.y - nh / 2 - (curMidY - cy) * newScale,
+          w: nw,
+          h: nh,
+        });
+        return;
+      }
       if (erasing) {
         eraseAt(this._clientToSvg(e.clientX, e.clientY, false));
         return;
@@ -682,6 +817,24 @@ export class StageEngine {
     });
 
     const endDrag = (e) => {
+      activePointers.delete(e.pointerId);
+      if (pinch) {
+        if (activePointers.size >= 2) {
+          startPinch();
+          return;
+        }
+        pinch = null;
+        if (activePointers.size === 1 && !this.drawMode) {
+          const [rem] = activePointers.values();
+          dragging = true;
+          moved = true;
+          sx = rem.x;
+          sy = rem.y;
+          startView = { ...this.view };
+          this.host.classList.add('is-dragging');
+        }
+        return;
+      }
       if (erasing) {
         if (erasing.length) this.drawHistory.push({ type: 'erase', strokes: erasing });
         erasing = null;
@@ -704,17 +857,19 @@ export class StageEngine {
     this.host.addEventListener('pointercancel', endDrag);
 
     this.host.addEventListener(
+      'gesturestart',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+
+    this.host.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
-        this.camAnim = null;
-        this.userMoved = true;
         const factor = e.deltaY > 0 ? 1.1 : 0.9;
-        const nw = clamp(this.view.w * factor, 240, 1800);
-        const nh = clamp(this.view.h * factor, 180, 1300);
-        const dx = (this.view.w - nw) / 2;
-        const dy = (this.view.h - nh) / 2;
-        this._setView({ x: this.view.x + dx, y: this.view.y + dy, w: nw, h: nh });
+        this.zoomBy(factor, e.clientX, e.clientY);
       },
       { passive: false }
     );

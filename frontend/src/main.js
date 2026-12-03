@@ -69,6 +69,7 @@ const state = {
   searchIndex: 0,
   hideSidebar: loadFlag(STORAGE_HIDE_SIDEBAR),
   hideGuide: loadFlag(STORAGE_HIDE_GUIDE),
+  stageFullscreen: false,
   drawMode: false,
   drawColor: '#e5534b',
   drawHighlight: false,
@@ -182,11 +183,15 @@ function mountShell() {
             </div>
             <button class="tool" id="tool-add-node" title="Bật chế độ click vùng trống để thêm nút mới">+ Nút</button>
             <button class="tool" id="tool-add-edge" title="Bật chế độ click nút nguồn → nút đích để nối cạnh">+ Cạnh</button>
+            <button class="tool" id="tool-dec-cap" title="Bật chế độ chạm/click cạnh để giảm -1 sức chứa (hoặc Shift+Click)">−1 Cạnh</button>
             <button class="tool" id="tool-delete" title="Bật chế độ click nút (trừ S, T) hoặc cạnh để xóa">✕ Xóa</button>
             <button class="tool" id="tool-draw" title="Bật/tắt bút vẽ chú thích lên sân khấu (D)">✎ Bút</button>
             <button class="tool is-active" id="tool-residual" title="Bật/tắt cạnh ngược thặng dư (R)">Residual</button>
             <button class="tool" id="tool-pause" title="Tạm dừng/Chạy dòng packet">Pause</button>
+            <button class="tool" id="tool-zoom-out" title="Thu nhỏ (-)" aria-label="Thu nhỏ">−</button>
+            <button class="tool" id="tool-zoom-in" title="Phóng to (+)" aria-label="Phóng to">+</button>
             <button class="tool" id="tool-fit" title="Canh giữa khung hình (F)">Fit</button>
+            <button class="tool" id="tool-fullscreen" title="Toàn màn hình chỉ hiện canvas (Shift+F)" aria-label="Toàn màn hình">⛶</button>
             <button class="tool" id="tool-reset-graph" hidden title="Khôi phục đồ thị ban đầu">Reset</button>
           </div>
           <div class="draw-bar" id="draw-bar" hidden>
@@ -203,6 +208,10 @@ function mountShell() {
             <button class="tool" id="draw-clear" disabled title="Xóa tất cả nét vẽ">Xóa hết</button>
           </div>
           <div class="stage__canvas" id="stage-canvas"></div>
+          <div class="stage__fs-controls" id="stage-fs-controls" hidden>
+            <button class="fs-nav fs-nav--prev" id="fs-prev" title="Bước trước (←)" aria-label="Bước trước">&lt;</button>
+            <button class="fs-nav fs-nav--next" id="fs-next" title="Bước sau (→)" aria-label="Bước sau">&gt;</button>
+          </div>
           <div class="stage__banner" id="stage-banner" hidden></div>
           <div class="stage__legend" id="stage-legend"></div>
         </section>
@@ -351,35 +360,51 @@ function bindSplitters() {
   } catch {}
 
   const setup = (handle, { cssVar, storageKey, min, max, defaultPx, fromRight = false }) => {
+    let lastTapAt = 0;
+    const resetWidth = () => {
+      shell.style.setProperty(cssVar, `${defaultPx}px`);
+      try { localStorage.removeItem(storageKey); } catch {}
+    };
+
     handle.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      const startX = e.clientX;
+      let dragged = false;
       handle.classList.add('is-dragging');
       document.body.classList.add('is-resizing');
-      handle.setPointerCapture(e.pointerId);
+      try { handle.setPointerCapture(e.pointerId); } catch {}
 
       const onMove = (ev) => {
+        if (Math.abs(ev.clientX - startX) > 4) dragged = true;
+        if (!dragged) return;
         const rect = shell.getBoundingClientRect();
         const raw = fromRight ? rect.right - ev.clientX : ev.clientX - rect.left;
         const px = Math.round(clamp(raw, min, Math.min(max, rect.width - 360)));
         shell.style.setProperty(cssVar, `${px}px`);
         try { localStorage.setItem(storageKey, String(px)); } catch {}
       };
-      const onUp = () => {
+      const onUp = (ev) => {
         handle.classList.remove('is-dragging');
         document.body.classList.remove('is-resizing');
         handle.removeEventListener('pointermove', onMove);
         handle.removeEventListener('pointerup', onUp);
         handle.removeEventListener('pointercancel', onUp);
+        if (!dragged && ev.type === 'pointerup' && ev.pointerType !== 'mouse') {
+          const now = performance.now();
+          if (now - lastTapAt < 320) {
+            resetWidth();
+            lastTapAt = 0;
+          } else {
+            lastTapAt = now;
+          }
+        }
       };
       handle.addEventListener('pointermove', onMove);
       handle.addEventListener('pointerup', onUp);
       handle.addEventListener('pointercancel', onUp);
     });
 
-    handle.addEventListener('dblclick', () => {
-      shell.style.setProperty(cssVar, `${defaultPx}px`);
-      try { localStorage.removeItem(storageKey); } catch {}
-    });
+    handle.addEventListener('dblclick', resetWidth);
   };
 
   setup(leftEl, { cssVar: '--sidebar-w', storageKey: 'algosim:sidebar-w', min: 190, max: 460, defaultPx: 272 });
@@ -420,6 +445,9 @@ function getEditBannerText() {
       ? `🔗 Đã chọn điểm nguồn [${state.edgeFromNode}] — click điểm đích (v) để nối cạnh ${state.edgeFromNode} → v`
       : '🔗 Nối cạnh: Click điểm nguồn (u), rồi click điểm đích (v) để tạo cạnh u → v';
   }
+  if (state.editMode === 'dec-cap') {
+    return '➖ Giảm sức chứa: Chạm / click vào cạnh bất kỳ để giảm -1 sức chứa (tối thiểu 1)';
+  }
   if (state.editMode === 'delete') {
     return '✕ Chế độ Xóa: Click vào nút bất kỳ (trừ S, T) hoặc click vào cạnh để xóa khỏi đồ thị';
   }
@@ -453,6 +481,7 @@ function setEditMode(mode) {
   state.edgeFromNode = null;
   document.getElementById('tool-add-node').classList.toggle('is-active', state.editMode === 'add-node');
   document.getElementById('tool-add-edge').classList.toggle('is-active', state.editMode === 'add-edge');
+  document.getElementById('tool-dec-cap').classList.toggle('is-active', state.editMode === 'dec-cap');
   document.getElementById('tool-delete').classList.toggle('is-active', state.editMode === 'delete');
   const canvas = document.getElementById('stage-canvas');
   canvas.style.cursor = state.editMode === 'add-node' ? 'crosshair' : state.editMode === 'delete' ? 'not-allowed' : '';
@@ -549,7 +578,7 @@ async function handleEdgeClick(edgeId, ev = null) {
   const target = list.find((e) => e.id === edgeId);
   if (!target) return;
 
-  const isDec = ev && ev.shiftKey;
+  const isDec = state.editMode === 'dec-cap' || Boolean(ev && ev.shiftKey);
   const stepDelta = isDec ? -1 : 1;
 
   if (lid === 'ford-fulkerson') {
@@ -1138,6 +1167,11 @@ function renderTimeline(lesson) {
   const ready = getAllReadyLessons();
   const nextLesson = ready[ready.findIndex((l) => l.id === lesson.id) + 1];
   nextBtn.textContent = isLast ? (nextLesson ? `Bài sau: ${nextLesson.title.split(':')[0]} →` : 'Hoàn thành ✓') : 'Tiếp theo →';
+
+  const fsPrev = document.getElementById('fs-prev');
+  const fsNext = document.getElementById('fs-next');
+  if (fsPrev) fsPrev.disabled = state.stepIndex === 0;
+  if (fsNext) fsNext.disabled = isLast && !nextLesson;
 }
 
 function renderStep({ animateCam = true } = {}) {
@@ -1167,11 +1201,13 @@ function renderStep({ animateCam = true } = {}) {
   }
 
   const canEditGraph = Boolean(state.customNodes[lesson.id]);
+  const canEditEdges = Boolean(state.customEdges[lesson.id]);
   const isMaxFlow = lesson.chapterId === 'ch1';
   const isTree = lesson.chapterId === 'ch2';
   document.getElementById('tree-controls').hidden = !isTree;
   document.getElementById('tool-add-node').hidden = !canEditGraph;
   document.getElementById('tool-add-edge').hidden = !canEditGraph;
+  document.getElementById('tool-dec-cap').hidden = !canEditEdges;
   document.getElementById('tool-delete').hidden = !canEditGraph;
   document.getElementById('tool-residual').hidden = !isMaxFlow;
   document.getElementById('tool-reset-graph').hidden = !state.lessonOverrides[lesson.id];
@@ -1473,6 +1509,7 @@ function bindEvents() {
   // Stage toolbar
   document.getElementById('tool-add-node').addEventListener('click', () => setEditMode('add-node'));
   document.getElementById('tool-add-edge').addEventListener('click', () => setEditMode('add-edge'));
+  document.getElementById('tool-dec-cap').addEventListener('click', () => setEditMode('dec-cap'));
   document.getElementById('tool-delete').addEventListener('click', () => setEditMode('delete'));
   document.getElementById('tool-draw').addEventListener('click', () => setDrawMode());
 
@@ -1509,7 +1546,52 @@ function bindEvents() {
     stage.setPaused(state.pausedPackets);
   });
 
+  document.getElementById('tool-zoom-out').addEventListener('click', () => stage.zoomBy(1.18));
+  document.getElementById('tool-zoom-in').addEventListener('click', () => stage.zoomBy(1 / 1.18));
   document.getElementById('tool-fit').addEventListener('click', () => stage.fit());
+
+  const setStageFullscreen = (flag, { fromBrowserEvent = false } = {}) => {
+    const next = typeof flag === 'boolean' ? flag : !state.stageFullscreen;
+    state.stageFullscreen = next;
+    const stagePanel = document.getElementById('stage-panel');
+    const fsControls = document.getElementById('stage-fs-controls');
+    const fsBtn = document.getElementById('tool-fullscreen');
+    stagePanel.classList.toggle('is-fullscreen', next);
+    fsControls.hidden = !next;
+    fsBtn.classList.toggle('is-active', next);
+    fsBtn.textContent = next ? '✕' : '⛶';
+    fsBtn.title = next ? 'Thoát toàn màn hình (ESC / Shift+F)' : 'Toàn màn hình (Shift+F)';
+
+    if (!fromBrowserEvent) {
+      try {
+        if (next && !document.fullscreenElement && stagePanel.requestFullscreen) {
+          const p = stagePanel.requestFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else if (!next && document.fullscreenElement === stagePanel && document.exitFullscreen) {
+          const p = document.exitFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {
+        // Fallback to CSS fixed fullscreen
+      }
+    }
+
+    if (!stage.userMoved) {
+      requestAnimationFrame(() => stage.fit());
+    }
+  };
+
+  document.getElementById('tool-fullscreen').addEventListener('click', () => setStageFullscreen());
+  document.getElementById('fs-prev').addEventListener('click', prevStep);
+  document.getElementById('fs-next').addEventListener('click', nextStep);
+  document.addEventListener('fullscreenchange', () => {
+    const stagePanel = document.getElementById('stage-panel');
+    if (!document.fullscreenElement && state.stageFullscreen) {
+      setStageFullscreen(false, { fromBrowserEvent: true });
+    } else if (document.fullscreenElement === stagePanel && !state.stageFullscreen) {
+      setStageFullscreen(true, { fromBrowserEvent: true });
+    }
+  });
 
   document.getElementById('tool-reset-graph').addEventListener('click', () => {
     const lid = state.lessonId;
@@ -1562,8 +1644,15 @@ function bindEvents() {
     } else if (e.key === ' ') {
       e.preventDefault();
       toggleAutoPlay();
+    } else if (e.key.toLowerCase() === 'f' && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setStageFullscreen();
     } else if (e.key.toLowerCase() === 'f') {
       stage.fit();
+    } else if (e.key === '+' || e.key === '=') {
+      stage.zoomBy(1 / 1.18);
+    } else if (e.key === '-') {
+      stage.zoomBy(1.18);
     } else if (e.key.toLowerCase() === 'r') {
       document.getElementById('tool-residual').click();
     } else if (e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey) {
@@ -1573,6 +1662,8 @@ function bindEvents() {
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && state.drawHistoryCount > 0) {
       e.preventDefault();
       stage.undoDrawing();
+    } else if (e.key === 'Escape' && state.stageFullscreen) {
+      setStageFullscreen(false);
     } else if (e.key === 'Escape' && state.drawMode) {
       setDrawMode(false);
     } else if (e.key === '[') {

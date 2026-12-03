@@ -752,6 +752,9 @@ body.is-resizing {
   right: 12px;
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - 24px);
   gap: 6px;
 }
 
@@ -763,6 +766,7 @@ body.is-resizing {
   font-size: 11px;
   font-weight: 600;
   color: var(--ink-2);
+  touch-action: manipulation;
   transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
 }
 
@@ -809,6 +813,81 @@ body.is-resizing {
   inset: 54px 12px 36px;
   user-select: none;
   cursor: grab;
+  touch-action: none;
+}
+
+.stage.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+.stage.is-fullscreen .stage__banner,
+.stage.is-fullscreen .stage__legend {
+  display: none !important;
+}
+
+.stage.is-fullscreen .stage__canvas {
+  inset: 0;
+}
+
+.stage__fs-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.stage__fs-controls[hidden] {
+  display: none;
+}
+
+.fs-nav {
+  pointer-events: auto;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 72px;
+  border-radius: 14px;
+  background: var(--sheet);
+  border: 1.5px solid var(--line-strong);
+  box-shadow: var(--card-shadow);
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.78;
+  transition: opacity 0.15s, background-color 0.15s, transform 0.15s, border-color 0.15s;
+}
+
+.fs-nav--prev {
+  left: 16px;
+}
+
+.fs-nav--next {
+  right: 16px;
+}
+
+.fs-nav:hover:not(:disabled),
+.fs-nav:active:not(:disabled) {
+  opacity: 1;
+  background: var(--paper-2);
+  border-color: var(--edge);
+}
+
+.fs-nav:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.fs-nav:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
 }
 
 .stage__canvas.is-dragging {
@@ -898,6 +977,7 @@ body.is-resizing {
   display: block;
   overflow: visible;
   font-family: var(--font);
+  touch-action: none;
 }
 
 .stage__legend {
@@ -2094,5 +2174,45 @@ body.is-resizing {
   .guide {
     border-left: 0;
     border-top: 1px solid var(--line);
+  }
+}
+
+/* ==========================================================================
+   Touchscreen Ergonomics (Coarse Pointer Devices)
+   ========================================================================== */
+@media (pointer: coarse) {
+  button,
+  .tool,
+  .btn-ghost,
+  .btn-pop,
+  .lesson,
+  .timeline__step,
+  .draw-swatch {
+    touch-action: manipulation;
+  }
+
+  .tool {
+    min-height: 34px;
+    padding: 6px 11px;
+    font-size: 12px;
+  }
+
+  .draw-swatch {
+    width: 28px;
+    height: 28px;
+  }
+
+  .timeline__step {
+    min-height: 16px;
+  }
+
+  .splitter {
+    position: relative;
+  }
+
+  .splitter::before {
+    content: "";
+    position: absolute;
+    inset: 0 -8px;
   }
 }
