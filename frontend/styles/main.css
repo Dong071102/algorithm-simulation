@@ -669,15 +669,25 @@ body.is-resizing {
   background-size: 22px 22px;
 }
 
-.stage__hud {
+.stage__topbar {
   position: absolute;
   top: 12px;
   left: 12px;
-  right: 260px;
-  z-index: 4;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.stage__hud {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   pointer-events: none;
 }
 
@@ -746,16 +756,22 @@ body.is-resizing {
   animation: value-in 0.38s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+.stage__tools-wrap {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  pointer-events: none;
+}
+
 .stage__tools {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  max-width: calc(100% - 24px);
   gap: 6px;
+  pointer-events: auto;
 }
 
 .tool {
@@ -913,22 +929,23 @@ body.is-resizing {
   pointer-events: none;
 }
 
+.edit-bar,
 .draw-bar {
-  position: absolute;
-  top: 48px;
-  right: 12px;
-  z-index: 6;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   padding: 5px 8px;
   border-radius: 10px;
   background: var(--sheet);
   border: 1px solid var(--line-strong);
   box-shadow: var(--card-shadow);
+  pointer-events: auto;
   animation: chip-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
+.edit-bar[hidden],
 .draw-bar[hidden] {
   display: none;
 }
@@ -957,6 +974,48 @@ body.is-resizing {
 .draw-swatch.is-active {
   border-color: var(--ink);
   transform: scale(1.14);
+}
+
+.draw-sizes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.draw-size {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  transition: background-color 0.14s, border-color 0.14s;
+}
+
+.draw-size::before {
+  content: "";
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--ink-2);
+  transition: background-color 0.14s, transform 0.14s;
+}
+
+.draw-size:hover {
+  background: var(--paper-2);
+  border-color: var(--line-strong);
+}
+
+.draw-size.is-active {
+  background: var(--violet);
+  border-color: var(--violet-2);
+}
+
+.draw-size.is-active::before {
+  background: var(--violet-ink);
 }
 
 .draw-sep {
@@ -2200,6 +2259,11 @@ body.is-resizing {
   .draw-swatch {
     width: 28px;
     height: 28px;
+  }
+
+  .draw-size {
+    width: 32px;
+    height: 32px;
   }
 
   .timeline__step {

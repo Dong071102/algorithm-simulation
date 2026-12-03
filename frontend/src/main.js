@@ -70,8 +70,11 @@ const state = {
   hideSidebar: loadFlag(STORAGE_HIDE_SIDEBAR),
   hideGuide: loadFlag(STORAGE_HIDE_GUIDE),
   stageFullscreen: false,
+  editMenuOpen: false,
   drawMode: false,
+  pencilOnly: false,
   drawColor: '#e5534b',
+  drawSize: 2,
   drawHighlight: false,
   drawEraser: false,
   drawCount: 0,
@@ -173,39 +176,54 @@ function mountShell() {
 
       <main class="center">
         <section class="stage" id="stage-panel">
-          <div class="stage__hud" id="stage-hud"></div>
-          <div class="stage__tools" id="stage-tools">
-            <div class="tree-ctrl" id="tree-controls" hidden>
-              <input class="tree-input" id="tree-key-input" type="number" min="0" max="99" value="28" title="Nhập khóa (0..99). Với KD-Tree/R-Tree: 45 = điểm (4,5)" />
-              <button class="tool" id="tool-tree-add" title="Thêm khóa vào cây">+ Thêm</button>
-              <button class="tool" id="tool-tree-find" title="Tìm kiếm & tô sáng đường đi từ gốc tới khóa">🔍 Tìm</button>
-              <button class="tool" id="tool-tree-del" title="Xóa khóa khỏi cây">✕ Xóa</button>
+          <div class="stage__topbar">
+            <div class="stage__hud" id="stage-hud"></div>
+            <div class="stage__tools-wrap">
+              <div class="stage__tools" id="stage-tools">
+                <div class="tree-ctrl" id="tree-controls" hidden>
+                  <input class="tree-input" id="tree-key-input" type="number" min="0" max="99" value="28" title="Nhập khóa (0..99). Với KD-Tree/R-Tree: 45 = điểm (4,5)" />
+                  <button class="tool" id="tool-tree-add" title="Thêm khóa vào cây">+ Thêm</button>
+                  <button class="tool" id="tool-tree-find" title="Tìm kiếm & tô sáng đường đi từ gốc tới khóa">🔍 Tìm</button>
+                  <button class="tool" id="tool-tree-del" title="Xóa khóa khỏi cây">✕ Xóa</button>
+                </div>
+                <button class="tool" id="tool-edit" title="Mở công cụ thêm/xóa nút & chỉnh băng thông cạnh">⚙ Edit</button>
+                <button class="tool" id="tool-draw" title="Bật/tắt bút vẽ chú thích lên sân khấu (D)">✎ Bút</button>
+                <button class="tool is-active" id="tool-residual" title="Bật/tắt cạnh ngược thặng dư (R)">Residual</button>
+                <button class="tool" id="tool-pause" title="Tạm dừng/Chạy dòng packet">Pause</button>
+                <button class="tool" id="tool-zoom-out" title="Thu nhỏ (-)" aria-label="Thu nhỏ">−</button>
+                <button class="tool" id="tool-zoom-in" title="Phóng to (+)" aria-label="Phóng to">+</button>
+                <button class="tool" id="tool-fit" title="Canh giữa khung hình (F)">Fit</button>
+                <button class="tool" id="tool-fullscreen" title="Toàn màn hình (Shift+F)" aria-label="Toàn màn hình">⛶</button>
+              </div>
+              <div class="edit-bar" id="edit-bar" hidden>
+                <button class="tool" id="tool-add-node" title="Bật chế độ chạm/click vùng trống để thêm nút mới">+ Nút</button>
+                <button class="tool" id="tool-add-edge" title="Bật chế độ chạm/click nút nguồn → nút đích để nối cạnh">+ Cạnh</button>
+                <button class="tool" id="tool-dec-cap" title="Bật chế độ chạm/click cạnh để giảm -1 sức chứa (hoặc Shift+Click)">−1 Cạnh</button>
+                <button class="tool" id="tool-delete" title="Bật chế độ chạm/click nút (trừ S, T) hoặc cạnh để xóa">✕ Xóa</button>
+                <button class="tool" id="tool-reset-graph" hidden title="Khôi phục đồ thị ban đầu">Reset</button>
+              </div>
+              <div class="draw-bar" id="draw-bar" hidden>
+                <div class="draw-swatches" role="group" aria-label="Chọn màu bút">
+                  <button class="draw-swatch is-active" data-draw-color="#e5534b" style="--swatch:#e5534b" title="Màu đỏ"></button>
+                  <button class="draw-swatch" data-draw-color="#2f86ce" style="--swatch:#2f86ce" title="Màu xanh dương"></button>
+                  <button class="draw-swatch" data-draw-color="#4f9d53" style="--swatch:#4f9d53" title="Màu xanh lá"></button>
+                  <button class="draw-swatch" data-draw-color="#d48a1f" style="--swatch:#d48a1f" title="Màu vàng hổ phách"></button>
+                </div>
+                <span class="draw-sep"></span>
+                <div class="draw-sizes" role="group" aria-label="Độ dày nét vẽ">
+                  <button class="draw-size" data-draw-size="1" style="--dot:5px" title="Nét mỏng" aria-label="Nét mỏng"></button>
+                  <button class="draw-size is-active" data-draw-size="2" style="--dot:8px" title="Nét vừa" aria-label="Nét vừa"></button>
+                  <button class="draw-size" data-draw-size="3" style="--dot:11px" title="Nét dày" aria-label="Nét dày"></button>
+                  <button class="draw-size" data-draw-size="4" style="--dot:15px" title="Nét rất dày" aria-label="Nét rất dày"></button>
+                </div>
+                <span class="draw-sep"></span>
+                <button class="tool" id="draw-pencil-only" title="Chỉ vẽ bằng Apple Pencil / bút cảm ứng (ngón tay dùng kéo & phóng to, chống tỳ tay)">✏ Chỉ bút</button>
+                <button class="tool" id="draw-highlight" title="Chế độ bút dạ quang (nét mờ to)">Highlight</button>
+                <button class="tool" id="draw-eraser" title="Tẩy từng nét: chạm hoặc rê qua nét cần xóa (E)">⌫ Tẩy</button>
+                <button class="tool" id="draw-undo" disabled title="Hoàn tác (Ctrl+Z)">↶</button>
+                <button class="tool" id="draw-clear" disabled title="Xóa tất cả nét vẽ">Xóa hết</button>
+              </div>
             </div>
-            <button class="tool" id="tool-add-node" title="Bật chế độ click vùng trống để thêm nút mới">+ Nút</button>
-            <button class="tool" id="tool-add-edge" title="Bật chế độ click nút nguồn → nút đích để nối cạnh">+ Cạnh</button>
-            <button class="tool" id="tool-dec-cap" title="Bật chế độ chạm/click cạnh để giảm -1 sức chứa (hoặc Shift+Click)">−1 Cạnh</button>
-            <button class="tool" id="tool-delete" title="Bật chế độ click nút (trừ S, T) hoặc cạnh để xóa">✕ Xóa</button>
-            <button class="tool" id="tool-draw" title="Bật/tắt bút vẽ chú thích lên sân khấu (D)">✎ Bút</button>
-            <button class="tool is-active" id="tool-residual" title="Bật/tắt cạnh ngược thặng dư (R)">Residual</button>
-            <button class="tool" id="tool-pause" title="Tạm dừng/Chạy dòng packet">Pause</button>
-            <button class="tool" id="tool-zoom-out" title="Thu nhỏ (-)" aria-label="Thu nhỏ">−</button>
-            <button class="tool" id="tool-zoom-in" title="Phóng to (+)" aria-label="Phóng to">+</button>
-            <button class="tool" id="tool-fit" title="Canh giữa khung hình (F)">Fit</button>
-            <button class="tool" id="tool-fullscreen" title="Toàn màn hình chỉ hiện canvas (Shift+F)" aria-label="Toàn màn hình">⛶</button>
-            <button class="tool" id="tool-reset-graph" hidden title="Khôi phục đồ thị ban đầu">Reset</button>
-          </div>
-          <div class="draw-bar" id="draw-bar" hidden>
-            <div class="draw-swatches" role="group" aria-label="Chọn màu bút">
-              <button class="draw-swatch is-active" data-draw-color="#e5534b" style="--swatch:#e5534b" title="Màu đỏ"></button>
-              <button class="draw-swatch" data-draw-color="#2f86ce" style="--swatch:#2f86ce" title="Màu xanh dương"></button>
-              <button class="draw-swatch" data-draw-color="#4f9d53" style="--swatch:#4f9d53" title="Màu xanh lá"></button>
-              <button class="draw-swatch" data-draw-color="#d48a1f" style="--swatch:#d48a1f" title="Màu vàng hổ phách"></button>
-            </div>
-            <span class="draw-sep"></span>
-            <button class="tool" id="draw-highlight" title="Chế độ bút dạ quang (nét mờ to)">Highlight</button>
-            <button class="tool" id="draw-eraser" title="Tẩy từng nét: click hoặc rê qua nét cần xóa (E)">⌫ Tẩy</button>
-            <button class="tool" id="draw-undo" disabled title="Hoàn tác (Ctrl+Z)">↶</button>
-            <button class="tool" id="draw-clear" disabled title="Xóa tất cả nét vẽ">Xóa hết</button>
           </div>
           <div class="stage__canvas" id="stage-canvas"></div>
           <div class="stage__fs-controls" id="stage-fs-controls" hidden>
@@ -308,6 +326,11 @@ function mountShell() {
       state.drawHistoryCount = historyCount;
       document.getElementById('draw-undo').disabled = historyCount === 0;
       document.getElementById('draw-clear').disabled = count === 0;
+    },
+    onPencilOnlyChange: (flag) => {
+      state.pencilOnly = flag;
+      const btn = document.getElementById('draw-pencil-only');
+      if (btn) btn.classList.toggle('is-active', flag);
     },
   });
 
@@ -461,9 +484,23 @@ function setDrawEraser(flag) {
   renderStep({ animateCam: false });
 }
 
+function setEditMenuOpen(flag) {
+  const next = typeof flag === 'boolean' ? flag : !state.editMenuOpen;
+  state.editMenuOpen = next;
+  if (next && state.drawMode) setDrawMode(false);
+  if (!next && state.editMode) setEditMode(null);
+  document.getElementById('edit-bar').hidden = !state.editMenuOpen;
+  document.getElementById('tool-edit').classList.toggle('is-active', state.editMenuOpen || Boolean(state.editMode));
+}
+
 function setDrawMode(flag) {
   state.drawMode = typeof flag === 'boolean' ? flag : !state.drawMode;
   if (state.drawMode && state.editMode) setEditMode(null);
+  if (state.drawMode && state.editMenuOpen) {
+    state.editMenuOpen = false;
+    document.getElementById('edit-bar').hidden = true;
+    document.getElementById('tool-edit').classList.remove('is-active');
+  }
   if (!state.drawMode && state.drawEraser) {
     state.drawEraser = false;
     document.getElementById('draw-eraser').classList.remove('is-active');
@@ -483,6 +520,7 @@ function setEditMode(mode) {
   document.getElementById('tool-add-edge').classList.toggle('is-active', state.editMode === 'add-edge');
   document.getElementById('tool-dec-cap').classList.toggle('is-active', state.editMode === 'dec-cap');
   document.getElementById('tool-delete').classList.toggle('is-active', state.editMode === 'delete');
+  document.getElementById('tool-edit').classList.toggle('is-active', state.editMenuOpen || Boolean(state.editMode));
   const canvas = document.getElementById('stage-canvas');
   canvas.style.cursor = state.editMode === 'add-node' ? 'crosshair' : state.editMode === 'delete' ? 'not-allowed' : '';
   renderStep({ animateCam: false });
@@ -1202,9 +1240,16 @@ function renderStep({ animateCam = true } = {}) {
 
   const canEditGraph = Boolean(state.customNodes[lesson.id]);
   const canEditEdges = Boolean(state.customEdges[lesson.id]);
+  const canEditAny = canEditGraph || canEditEdges;
   const isMaxFlow = lesson.chapterId === 'ch1';
   const isTree = lesson.chapterId === 'ch2';
   document.getElementById('tree-controls').hidden = !isTree;
+  document.getElementById('tool-edit').hidden = !canEditAny;
+  if (!canEditAny && state.editMenuOpen) {
+    state.editMenuOpen = false;
+    document.getElementById('edit-bar').hidden = true;
+    document.getElementById('tool-edit').classList.remove('is-active');
+  }
   document.getElementById('tool-add-node').hidden = !canEditGraph;
   document.getElementById('tool-add-edge').hidden = !canEditGraph;
   document.getElementById('tool-dec-cap').hidden = !canEditEdges;
@@ -1507,19 +1552,33 @@ function bindEvents() {
   });
 
   // Stage toolbar
+  document.getElementById('tool-edit').addEventListener('click', () => setEditMenuOpen());
   document.getElementById('tool-add-node').addEventListener('click', () => setEditMode('add-node'));
   document.getElementById('tool-add-edge').addEventListener('click', () => setEditMode('add-edge'));
   document.getElementById('tool-dec-cap').addEventListener('click', () => setEditMode('dec-cap'));
   document.getElementById('tool-delete').addEventListener('click', () => setEditMode('delete'));
   document.getElementById('tool-draw').addEventListener('click', () => setDrawMode());
 
+  document.getElementById('draw-pencil-only').addEventListener('click', () => {
+    stage.setPencilOnly(!state.pencilOnly);
+  });
+
   document.getElementById('draw-bar').addEventListener('click', (e) => {
     const swatch = e.target.closest('[data-draw-color]');
-    if (!swatch) return;
-    state.drawColor = swatch.dataset.drawColor;
-    document.querySelectorAll('.draw-swatch').forEach((s) => s.classList.toggle('is-active', s === swatch));
-    stage.setDrawStyle({ color: state.drawColor });
-    if (state.drawEraser) setDrawEraser(false);
+    if (swatch) {
+      state.drawColor = swatch.dataset.drawColor;
+      document.querySelectorAll('.draw-swatch').forEach((s) => s.classList.toggle('is-active', s === swatch));
+      stage.setDrawStyle({ color: state.drawColor });
+      if (state.drawEraser) setDrawEraser(false);
+      return;
+    }
+    const sizeBtn = e.target.closest('[data-draw-size]');
+    if (sizeBtn) {
+      state.drawSize = Number(sizeBtn.dataset.drawSize);
+      document.querySelectorAll('.draw-size').forEach((b) => b.classList.toggle('is-active', b === sizeBtn));
+      stage.setDrawStyle({ size: state.drawSize });
+      if (state.drawEraser) setDrawEraser(false);
+    }
   });
 
   document.getElementById('draw-highlight').addEventListener('click', (e) => {

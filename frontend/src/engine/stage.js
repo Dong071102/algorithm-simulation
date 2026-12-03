@@ -19,16 +19,22 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export class StageEngine {
-  constructor(hostEl, { onEdgeClick = null, onNodeClick = null, onCanvasClick = null, onDrawChange = null } = {}) {
+  constructor(
+    hostEl,
+    { onEdgeClick = null, onNodeClick = null, onCanvasClick = null, onDrawChange = null, onPencilOnlyChange = null } = {}
+  ) {
     this.host = hostEl;
     this.onEdgeClick = onEdgeClick;
     this.onNodeClick = onNodeClick;
     this.onCanvasClick = onCanvasClick;
     this.onDrawChange = onDrawChange;
+    this.onPencilOnlyChange = onPencilOnlyChange;
     this.showResidual = true;
     this.paused = false;
     this.drawMode = false;
+    this.pencilOnly = false;
     this.drawColor = '#e5534b';
+    this.drawSize = 2; // 1=thin, 2=medium, 3=thick, 4=extra-thick
     this.drawHighlight = false;
     this.drawEraser = false;
     this.strokes = [];
@@ -101,13 +107,24 @@ export class StageEngine {
     this.host.classList.toggle('is-erasing', this.drawMode && this.drawEraser);
   }
 
-  setDrawStyle({ color, highlight, eraser } = {}) {
+  setDrawStyle({ color, highlight, eraser, pencilOnly, size } = {}) {
     if (color) this.drawColor = color;
+    if (typeof size === 'number') this.drawSize = clamp(Math.round(size), 1, 4);
     if (typeof highlight === 'boolean') this.drawHighlight = highlight;
     if (typeof eraser === 'boolean') {
       this.drawEraser = eraser;
       this.host.classList.toggle('is-erasing', this.drawMode && this.drawEraser);
     }
+    if (typeof pencilOnly === 'boolean') {
+      this.setPencilOnly(pencilOnly);
+    }
+  }
+
+  setPencilOnly(flag) {
+    const next = Boolean(flag);
+    if (this.pencilOnly === next) return;
+    this.pencilOnly = next;
+    if (this.onPencilOnlyChange) this.onPencilOnlyChange(next);
   }
 
   undoDrawing() {
@@ -599,13 +616,17 @@ export class StageEngine {
 
   _bindGestures() {
     let dragging = false;
+    let dragPointerId = null;
     let moved = false;
     let sx = 0;
     let sy = 0;
     let startView = null;
     let drawing = null; // { stroke }
     let erasing = null; // Stroke[] erased in current pointer gesture
-    const activePointers = new Map(); // pointerId -> { x, y }
+    let drawPointerId = null;
+    let drawPointerType = null;
+    let activePenId = null;
+    const activeTouchPointers = new Map(); // touch pointerId -> { x, y }
     let pinch = null; // { startDist, startView, startSvgMid }
 
     const capturePointer = (id) => {
@@ -616,30 +637,46 @@ export class StageEngine {
       }
     };
 
+    const discardDrawing = () => {
+      if (!drawing) return;
+      const idx = this.strokes.indexOf(drawing);
+      if (idx >= 0) this.strokes.splice(idx, 1);
+      drawing.el.remove();
+      const lastAct = this.drawHistory[this.drawHistory.length - 1];
+      if (lastAct && lastAct.type === 'add' && lastAct.stroke === drawing) {
+        this.drawHistory.pop();
+      }
+      drawing = null;
+      drawPointerId = null;
+      drawPointerType = null;
+      if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
+    };
+
     const startPinch = () => {
+      if (activePenId !== null) return;
       if (drawing) {
         if (drawing.pts.length <= 4) {
-          const idx = this.strokes.indexOf(drawing);
-          if (idx >= 0) this.strokes.splice(idx, 1);
-          drawing.el.remove();
-          const lastAct = this.drawHistory[this.drawHistory.length - 1];
-          if (lastAct && lastAct.type === 'add' && lastAct.stroke === drawing) {
-            this.drawHistory.pop();
-          }
+          discardDrawing();
+        } else {
+          drawing = null;
+          drawPointerId = null;
+          drawPointerType = null;
+          if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
         }
-        drawing = null;
-        if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
       }
       if (erasing) {
         if (erasing.length) this.drawHistory.push({ type: 'erase', strokes: erasing });
         erasing = null;
+        drawPointerId = null;
+        drawPointerType = null;
         if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
       }
       dragging = false;
+      dragPointerId = null;
       moved = true;
       this.host.classList.remove('is-dragging');
 
-      const entries = [...activePointers.entries()];
+      const entries = [...activeTouchPointers.entries()];
       if (entries.length < 2) return;
       const [[id1, p1], [id2, p2]] = entries;
       capturePointer(id1);
@@ -706,49 +743,126 @@ export class StageEngine {
       return `${d} L ${last.x} ${last.y}`;
     };
 
-    this.host.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.host.addEventListener(
+      'touchstart',
+      (e) => {
+        if (this.drawMode) e.preventDefault();
+      },
+      { passive: false }
+    );
 
-      if (activePointers.size === 2) {
-        e.preventDefault();
-        startPinch();
+    const beginDrawOrErase = (e) => {
+      e.preventDefault();
+      const pt = this._clientToSvg(e.clientX, e.clientY, false);
+      drawPointerId = e.pointerId;
+      drawPointerType = e.pointerType;
+      if (this.drawEraser) {
+        erasing = [];
+        eraseAt(pt);
+        capturePointer(e.pointerId);
         return;
       }
-      if (activePointers.size > 2) return;
+      const penSizes = [2, 3.5, 6, 10];
+      const hlSizes = [10, 16, 24, 34];
+      const idx = clamp((this.drawSize || 2) - 1, 0, 3);
+      const strokeWidth = this.drawHighlight ? hlSizes[idx] : penSizes[idx];
+      const pathEl = el(
+        'path',
+        {
+          d: buildSmoothPath([pt]),
+          fill: 'none',
+          stroke: this.drawColor,
+          'stroke-width': strokeWidth,
+          'stroke-opacity': this.drawHighlight ? 0.36 : 0.92,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        },
+        this.gDraw
+      );
+      const stroke = { el: pathEl, pts: [pt], hitR: strokeWidth / 2 + 11 };
+      drawing = stroke;
+      this.strokes.push(stroke);
+      this.drawHistory.push({ type: 'add', stroke });
+      capturePointer(e.pointerId);
+    };
 
-      if (this.drawMode) {
-        e.preventDefault();
-        const pt = this._clientToSvg(e.clientX, e.clientY, false);
-        if (this.drawEraser) {
-          erasing = [];
-          eraseAt(pt);
-          capturePointer(e.pointerId);
+    this.host.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      // Apple Pencil / Stylus priority with automatic palm rejection
+      if (e.pointerType === 'pen') {
+        activePenId = e.pointerId;
+        this.setPencilOnly(true);
+
+        // Cancel any accidental palm touch stroke, pan, or pinch
+        if (drawing && drawPointerType === 'touch') discardDrawing();
+        if (erasing && drawPointerType === 'touch') {
+          erasing = null;
+          drawPointerId = null;
+          drawPointerType = null;
+        }
+        pinch = null;
+        dragging = false;
+        dragPointerId = null;
+        this.host.classList.remove('is-dragging');
+
+        if (this.drawMode) {
+          beginDrawOrErase(e);
           return;
         }
-        const strokeWidth = this.drawHighlight ? 14 : 3.5;
-        const pathEl = el(
-          'path',
-          {
-            d: buildSmoothPath([pt]),
-            fill: 'none',
-            stroke: this.drawColor,
-            'stroke-width': strokeWidth,
-            'stroke-opacity': this.drawHighlight ? 0.36 : 0.92,
-            'stroke-linecap': 'round',
-            'stroke-linejoin': 'round',
-          },
-          this.gDraw
-        );
-        const stroke = { el: pathEl, pts: [pt], hitR: strokeWidth / 2 + 11 };
-        drawing = stroke;
-        this.strokes.push(stroke);
-        this.drawHistory.push({ type: 'add', stroke });
+        if (e.target.closest('.link-group.is-clickable') || e.target.closest('.node-group')) return;
+        dragging = true;
+        dragPointerId = e.pointerId;
+        moved = false;
+        sx = e.clientX;
+        sy = e.clientY;
+        startView = { ...this.view };
+        this.host.classList.add('is-dragging');
         capturePointer(e.pointerId);
+        return;
+      }
+
+      if (e.pointerType === 'touch') {
+        activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        // Ignore palm / finger touches completely while Apple Pencil is active
+        if (activePenId !== null) return;
+
+        if (activeTouchPointers.size === 2) {
+          e.preventDefault();
+          startPinch();
+          return;
+        }
+        if (activeTouchPointers.size > 2) return;
+
+        // In drawMode: only draw with finger when pencilOnly is OFF;
+        // when pencilOnly is ON, finger pans the canvas while Apple Pencil draws.
+        if (this.drawMode && !this.pencilOnly) {
+          beginDrawOrErase(e);
+          return;
+        }
+        if (!this.drawMode && (e.target.closest('.link-group.is-clickable') || e.target.closest('.node-group'))) {
+          return;
+        }
+        dragging = true;
+        dragPointerId = e.pointerId;
+        moved = false;
+        sx = e.clientX;
+        sy = e.clientY;
+        startView = { ...this.view };
+        this.host.classList.add('is-dragging');
+        capturePointer(e.pointerId);
+        return;
+      }
+
+      // Mouse pointer
+      if (this.drawMode) {
+        beginDrawOrErase(e);
         return;
       }
       if (e.target.closest('.link-group.is-clickable') || e.target.closest('.node-group')) return;
       dragging = true;
+      dragPointerId = e.pointerId;
       moved = false;
       sx = e.clientX;
       sy = e.clientY;
@@ -758,12 +872,12 @@ export class StageEngine {
     });
 
     this.host.addEventListener('pointermove', (e) => {
-      if (activePointers.has(e.pointerId)) {
-        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (e.pointerType === 'touch' && activeTouchPointers.has(e.pointerId)) {
+        activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
-      if (pinch && activePointers.size >= 2) {
+      if (pinch && activePenId === null && activeTouchPointers.size >= 2) {
         e.preventDefault();
-        const [p1, p2] = [...activePointers.values()];
+        const [p1, p2] = [...activeTouchPointers.values()];
         const curDist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
         const curMidX = (p1.x + p2.x) / 2;
         const curMidY = (p1.y + p2.y) / 2;
@@ -788,18 +902,21 @@ export class StageEngine {
         return;
       }
       if (erasing) {
+        if (e.pointerId !== drawPointerId) return;
         eraseAt(this._clientToSvg(e.clientX, e.clientY, false));
         return;
       }
       if (drawing) {
+        if (e.pointerId !== drawPointerId) return;
         const pt = this._clientToSvg(e.clientX, e.clientY, false);
         const prev = drawing.pts[drawing.pts.length - 1];
-        if (Math.hypot(pt.x - prev.x, pt.y - prev.y) < 2) return;
+        if (Math.hypot(pt.x - prev.x, pt.y - prev.y) < 1.5) return;
         drawing.pts.push(pt);
         drawing.el.setAttribute('d', buildSmoothPath(drawing.pts));
         return;
       }
-      if (!dragging || !startView) return;
+      if (activePenId !== null && e.pointerId !== activePenId) return;
+      if (!dragging || !startView || e.pointerId !== dragPointerId) return;
       if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) moved = true;
       if (!moved) return;
       const rect = this.host.getBoundingClientRect();
@@ -817,16 +934,23 @@ export class StageEngine {
     });
 
     const endDrag = (e) => {
-      activePointers.delete(e.pointerId);
+      if (e.pointerType === 'pen' && e.pointerId === activePenId) {
+        activePenId = null;
+      }
+      if (e.pointerType === 'touch') {
+        activeTouchPointers.delete(e.pointerId);
+      }
+
       if (pinch) {
-        if (activePointers.size >= 2) {
+        if (activeTouchPointers.size >= 2 && activePenId === null) {
           startPinch();
           return;
         }
         pinch = null;
-        if (activePointers.size === 1 && !this.drawMode) {
-          const [rem] = activePointers.values();
+        if (activeTouchPointers.size === 1 && activePenId === null && (!this.drawMode || this.pencilOnly)) {
+          const [[remId, rem]] = activeTouchPointers.entries();
           dragging = true;
+          dragPointerId = remId;
           moved = true;
           sx = rem.x;
           sy = rem.y;
@@ -835,23 +959,30 @@ export class StageEngine {
         }
         return;
       }
-      if (erasing) {
+      if (erasing && e.pointerId === drawPointerId) {
         if (erasing.length) this.drawHistory.push({ type: 'erase', strokes: erasing });
         erasing = null;
+        drawPointerId = null;
+        drawPointerType = null;
         if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
         return;
       }
-      if (drawing) {
+      if (drawing && e.pointerId === drawPointerId) {
         drawing = null;
+        drawPointerId = null;
+        drawPointerType = null;
         if (this.onDrawChange) this.onDrawChange(this.strokes.length, this.drawHistory.length);
         return;
       }
-      if (dragging && !moved && this.onCanvasClick && e.type === 'pointerup') {
-        const pt = this._clientToSvg(e.clientX, e.clientY);
-        this.onCanvasClick(pt.x, pt.y, e);
+      if (dragging && e.pointerId === dragPointerId) {
+        if (!moved && !this.drawMode && this.onCanvasClick && e.type === 'pointerup') {
+          const pt = this._clientToSvg(e.clientX, e.clientY);
+          this.onCanvasClick(pt.x, pt.y, e);
+        }
+        dragging = false;
+        dragPointerId = null;
+        this.host.classList.remove('is-dragging');
       }
-      dragging = false;
-      this.host.classList.remove('is-dragging');
     };
     this.host.addEventListener('pointerup', endDrag);
     this.host.addEventListener('pointercancel', endDrag);
